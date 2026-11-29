@@ -197,7 +197,7 @@ describe("ci.yml", () => {
     // the text gitleaks is given. pipefail, so that a failing git log cannot yield an empty count
     // (security audit of 2026-11-29, Watch).
     assert.match(text, /^ {10}set -o pipefail\n {10}archive=/m);
-    assert.match(text, /^ {10}nul="\$\(git log -p -U0 \$log_opts \| LC_ALL=C tr -cd '\\000' \| wc -c \| tr -d ' '\)"\n {10}if \[ "\$nul" -ne 0 \]; then\n {12}printf .*\n {12}exit 1\n {10}fi$/m);
+    assert.match(text, /^ {10}nul="\$\(git log -p -U0 \$log_opts \| LC_ALL=C tr -cd '\\000' \| wc -c \| tr -d ' '\)"\n {10}if \[ "\$nul" -ne 0 \]; then\n {12}printf .*\n(?: {12}.*\n)* {12}exit 1\n {10}fi$/m);
     assert.doesNotMatch(text, /--numstat/);
     const at = (needle) => text.indexOf(needle);
     assert.ok(at("git rev-list --quiet") < at("git log -p -U0 $log_opts") && at("git log -p -U0 $log_opts") < at('nul="$(git log -p -U0'), "the range gate and the probe run before the NUL guard");

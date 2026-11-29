@@ -203,6 +203,9 @@ describe("the gitleaks step of ci.yml", { skip: SKIP }, () => {
       const result = f.runStep();
       assert.equal(result.status, 1, result.output);
       assert.match(result.output, /NUL bytes/);
+      // The failure names the file, so the operator can find it.
+      assert.match(result.output, /^ {2}t16\.txt$/m);
+      assert.doesNotMatch(result.output, /README\.md/);
     });
 
     for (const attributes of ["* diff", "*.txt diff"]) {

@@ -113,6 +113,10 @@ jobs:
           nul="$(git log -p -U0 $log_opts | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')"
           if [ "$nul" -ne 0 ]; then
             printf 'The history holds %s NUL bytes (binary files or UTF-16 text), and gitleaks cannot match a token that they interleave.\n' "$nul"
+            # Name the files, so the operator can find them: a line that holds
+            # a NUL belongs to the file of the last "diff --git" header above it.
+            printf 'Files whose changes hold them:\n'
+            git log -p -U0 $log_opts | LC_ALL=C perl -ne '$f = $1 if m{^diff --git a/(.*) b/}; print "  $f\n" if defined $f && index($_, "\0") >= 0' | sort -u | head -n 50
             exit 1
           fi
           # --text renders every commit of the selection as text, so a -diff or
