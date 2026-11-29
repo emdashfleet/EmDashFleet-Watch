@@ -192,10 +192,16 @@ describe("ci.yml", () => {
     // of 2026-11-29, Watch).
     assert.match(text, /^ {10}git_err="\$RUNNER_TEMP\/git-scan\.err"\n {10}if ! git log -p -U0 \$log_opts >\/dev\/null 2>"\$git_err" \|\| \[ -s "\$git_err" \]; then\n(?: {12}.*\n)* {12}exit 1\n {10}fi$/m);
     assert.doesNotMatch(text, /git log --text -m -n1/);
-    assert.match(text, /git log --numstat --format= --no-renames -m \$revs \| awk -F'\\t' '\$1 == "-" && \$2 == "-" \{ print \$3 \}'/);
+    // The NUL guard: gitleaks cannot match a token that NUL bytes interleave, and git's own binary
+    // class depends on attributes and on the first 8000 bytes, so the step counts the NUL bytes in
+    // the text gitleaks is given. pipefail, so that a failing git log cannot yield an empty count
+    // (security audit of 2026-11-29, Watch).
+    assert.match(text, /^ {10}set -o pipefail\n {10}archive=/m);
+    assert.match(text, /^ {10}nul="\$\(git log -p -U0 \$log_opts \| LC_ALL=C tr -cd '\\000' \| wc -c \| tr -d ' '\)"\n {10}if \[ "\$nul" -ne 0 \]; then\n {12}printf .*\n {12}exit 1\n {10}fi$/m);
+    assert.doesNotMatch(text, /--numstat/);
     const at = (needle) => text.indexOf(needle);
-    assert.ok(at("git rev-list --quiet") < at("git log -p -U0 $log_opts") && at("git log -p -U0 $log_opts") < at("git log --numstat"), "the range gate and the probe run before the binary guard");
-    assert.ok(at("git log --numstat") < at('"$RUNNER_TEMP/gitleaks" git'), "the binary guard runs before gitleaks");
+    assert.ok(at("git rev-list --quiet") < at("git log -p -U0 $log_opts") && at("git log -p -U0 $log_opts") < at('nul="$(git log -p -U0'), "the range gate and the probe run before the NUL guard");
+    assert.ok(at('nul="$(git log -p -U0') < at('"$RUNNER_TEMP/gitleaks" git'), "the NUL guard runs before gitleaks");
     // The exact scan line, with --redact (a found token never reaches the public log), and
     // nothing in the file that would let a failed check pass: no `|| true`, exit code
     // override, continue-on-error, step or job condition, `exit 0` or other shell

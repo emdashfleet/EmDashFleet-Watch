@@ -16,6 +16,9 @@ import { ROOT } from "./helpers.mjs";
 // file holds no string the scan of ci.yml would report.
 const DUMMY_PAT = "ghp" + "_" + "Zq8vLm3Xc9TbR2yPw7NdK4sHf6JgA1eU5oXz";
 
+/** The text as a UTF-16LE file, with the byte order mark that Windows tools write unless `bom` is false. */
+const utf16 = (text, bom = true) => Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, "utf16le")]);
+
 /** The gitleaks 8.30.1 binary: the runner's own, else the first one on PATH; null when there is none. */
 function findGitleaks() {
   const dirs = [process.env.RUNNER_TEMP, ...(process.env.PATH ?? "").split(delimiter)].filter(Boolean);
@@ -171,6 +174,84 @@ describe("the gitleaks step of ci.yml", { skip: SKIP }, () => {
     test("still passes a clean history whose attributes git accepts", () => {
       const f = fixture();
       f.commit("readme", { "README.md": "nothing to see\n", ".gitattributes": "*.txt text eol=lf\n" });
+      const result = f.runStep();
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, /no leaks found/);
+    });
+  });
+
+  // git classes a file as binary, and so prints "Binary files differ", by a NUL in its first 8000
+  // bytes or by an attribute, and gitleaks cannot match a token whose characters NUL bytes interleave
+  // even when --text renders it. The step used to refuse the files git counted as binary, so a bare
+  // "diff" attribute (git then calls the file text) or a first NUL after byte 8000 let a UTF-16 token
+  // through (security audit of 2026-11-29, Watch). It now counts the NUL bytes in the text gitleaks is
+  // given, which no attribute and no offset changes.
+  describe("a token whose characters NUL bytes interleave", () => {
+    const readme = { "README.md": "nothing to see\n" };
+    const utf16Token = () => utf16(`token=${DUMMY_PAT}\n`);
+
+    test("control: a UTF-16 file with no attribute fails the step", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      f.commit("windows export", { "t16.txt": utf16Token() });
+      const result = f.runStep();
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /NUL bytes/);
+    });
+
+    for (const attributes of ["* diff", "*.txt diff"]) {
+      test(`fails the step when a "${attributes}" attribute makes git call it text`, () => {
+        const f = fixture();
+        f.commit("readme", readme);
+        f.commit("windows export", { "t16.txt": utf16Token(), ".gitattributes": `${attributes}\n` });
+        const result = f.runStep();
+        assert.equal(result.status, 1, `the step passed over a UTF-16 token:\n${result.output}`);
+        assert.match(result.output, /NUL bytes/);
+      });
+    }
+
+    test("fails the step when the attribute arrives in a later commit than the file", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      f.commit("windows export", { "t16.txt": utf16Token() });
+      f.commit("attributes", { ".gitattributes": "*.txt diff\n" });
+      const result = f.runStep();
+      assert.equal(result.status, 1, `the step passed over a UTF-16 token:\n${result.output}`);
+      assert.match(result.output, /NUL bytes/);
+    });
+
+    test("fails the step when the first NUL lies after byte 8000, which git does not look at", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      const padding = Array.from({ length: 500 }, (_, index) => `line ${index} of padding text\n`).join("");
+      const file = Buffer.concat([Buffer.from(padding), utf16(`token=${DUMMY_PAT}\n`, false)]);
+      assert.ok(file.indexOf(0) > 8000, "the first NUL is not past byte 8000");
+      f.commit("export with a long ASCII head", { "big.txt": file });
+      const result = f.runStep();
+      assert.equal(result.status, 1, `the step passed over a UTF-16 token:\n${result.output}`);
+      assert.match(result.output, /NUL bytes/);
+    });
+
+    test("fails the step for the commits of a pull request", () => {
+      const f = fixture();
+      const base = f.commit("readme", readme);
+      const head = f.commit("windows export", { "t16.txt": utf16Token(), ".gitattributes": "* diff\n" });
+      const result = f.runStep({ event: "pull_request", base, head });
+      assert.equal(result.status, 1, `the step passed over a UTF-16 token:\n${result.output}`);
+      assert.match(result.output, /NUL bytes/);
+    });
+
+    test("scans an ASCII token in a file attributed -diff instead of refusing it", () => {
+      const f = fixture();
+      f.commit("readme", { ...readme, ".gitattributes": "*.txt -diff\n" });
+      f.commit("leak", { "leak.txt": `token=${DUMMY_PAT}\n` });
+      assertFinding(f.runStep(), "leak.txt");
+    });
+
+    test("passes a clean history, also one whose attributes say diff", () => {
+      const f = fixture();
+      f.commit("readme", { ...readme, ".gitattributes": "* diff\n" });
+      f.commit("notes", { "notes.txt": "plain text\n" });
       const result = f.runStep();
       assert.equal(result.status, 0, result.output);
       assert.match(result.output, /no leaks found/);

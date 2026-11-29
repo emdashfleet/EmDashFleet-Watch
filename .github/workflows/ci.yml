@@ -48,6 +48,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          set -o pipefail
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
           curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
@@ -93,14 +94,18 @@ jobs:
             cat "$git_err"
             exit 1
           fi
-          # git classes a file with a NUL byte (UTF-16 text included) as binary,
-          # and gitleaks cannot match a token whose characters NUL bytes
-          # interleave even when --text renders it, so the step refuses every
-          # file git counts as binary in the selection; the repository holds
-          # none (security audit of 2026-11-21, Watch v08).
-          binary="$(git log --numstat --format= --no-renames -m $revs | awk -F'\t' '$1 == "-" && $2 == "-" { print $3 }' | sort -u)"
-          if [ -n "$binary" ]; then
-            printf 'Files git classes as binary cannot be scanned for secrets:\n%s\n' "$binary"
+          # gitleaks cannot match a token whose characters NUL bytes interleave
+          # (UTF-16 or UTF-32 text, binary files), even when --text renders it.
+          # git's own binary class is no guide to that: a bare "diff" attribute
+          # in any .gitattributes of the tree makes git call such a file text,
+          # and git looks for a NUL only in the first 8000 bytes of a blob. So
+          # the step counts the NUL bytes in the very text gitleaks is given
+          # (same options, same -U0) and refuses a selection that holds any; the
+          # repository holds none (security audit of 2026-11-29, Watch). A text
+          # file that is only attributed -diff holds no NUL and is scanned.
+          nul="$(git log -p -U0 $log_opts | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')"
+          if [ "$nul" -ne 0 ]; then
+            printf 'The history holds %s NUL bytes (binary files or UTF-16 text), and gitleaks cannot match a token that they interleave.\n' "$nul"
             exit 1
           fi
           # --text renders every commit of the selection as text, so a -diff or
