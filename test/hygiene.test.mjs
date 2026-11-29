@@ -186,12 +186,15 @@ describe("ci.yml", () => {
       /^ {10}if \[ "\$GITHUB_EVENT_NAME" = "pull_request" \]; then\n {12}revs="\$\{BASE_SHA\}\.\.\$\{HEAD_SHA\}"\n(?: {12}#.*\n)* {12}git rev-list --quiet "\$revs"\n {10}else\n {12}revs="--all \$\{HEAD_SHA\}"\n {10}fi\n {10}log_opts="--text -m --full-history \$\{revs\}"$/m,
     );
     assert.equal(text.match(/\brevs=/g).length, 2);
-    // The probe: gitleaks 8.30.1 exits 0 when git writes to stderr, so the step itself runs the
-    // selection once and fails on a rejected option or revision.
-    assert.match(text, /^ {10}git log --text -m -n1 \$revs >\/dev\/null$/m);
+    // The probe: gitleaks 8.30.1 exits 0 when git fails or writes to stderr, so the step itself runs
+    // the git command of gitleaks once (-p -U0 and the log options, which load the attributes) and
+    // fails on a non-zero exit, a rejected option or revision, or any stderr output (security audit
+    // of 2026-11-29, Watch).
+    assert.match(text, /^ {10}git_err="\$RUNNER_TEMP\/git-scan\.err"\n {10}if ! git log -p -U0 \$log_opts >\/dev\/null 2>"\$git_err" \|\| \[ -s "\$git_err" \]; then\n(?: {12}.*\n)* {12}exit 1\n {10}fi$/m);
+    assert.doesNotMatch(text, /git log --text -m -n1/);
     assert.match(text, /git log --numstat --format= --no-renames -m \$revs \| awk -F'\\t' '\$1 == "-" && \$2 == "-" \{ print \$3 \}'/);
     const at = (needle) => text.indexOf(needle);
-    assert.ok(at("git rev-list --quiet") < at("git log --text -m -n1") && at("git log --text -m -n1") < at("git log --numstat"), "the range gate and the probe run before the binary guard");
+    assert.ok(at("git rev-list --quiet") < at("git log -p -U0 $log_opts") && at("git log -p -U0 $log_opts") < at("git log --numstat"), "the range gate and the probe run before the binary guard");
     assert.ok(at("git log --numstat") < at('"$RUNNER_TEMP/gitleaks" git'), "the binary guard runs before gitleaks");
     // The exact scan line, with --redact (a found token never reaches the public log), and
     // nothing in the file that would let a failed check pass: no `|| true`, exit code

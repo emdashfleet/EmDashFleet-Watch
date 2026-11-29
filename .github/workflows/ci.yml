@@ -78,10 +78,21 @@ jobs:
           fi
           log_opts="--text -m --full-history ${revs}"
           # The same exit 0 hides an option or a revision that the runner's git
-          # rejects, so the step runs the selection once itself and fails on it.
-          # $revs is unquoted on purpose: it holds only --all, a commit SHA or
-          # a range of two SHAs.
-          git log --text -m -n1 $revs >/dev/null
+          # rejects, and a git that writes to stderr: gitleaks logs "stderr is
+          # not empty" and reports "no leaks found" after 0 or 1 commits, and git
+          # does write to stderr, and exits 0, for a line of a .gitattributes of
+          # the tree that it warns about (security audit of 2026-11-29, Watch). So
+          # the step runs once itself the very command gitleaks runs (git log -p
+          # -U0 and $log_opts) and fails on a non-zero exit or on any stderr
+          # output; a probe without -p renders no patch, loads no attributes and
+          # stays silent. $log_opts is unquoted on purpose: it holds only
+          # options, --all, a commit SHA or a range of two SHAs.
+          git_err="$RUNNER_TEMP/git-scan.err"
+          if ! git log -p -U0 $log_opts >/dev/null 2>"$git_err" || [ -s "$git_err" ]; then
+            printf 'git does not render the history cleanly, so gitleaks cannot be trusted to scan it:\n'
+            cat "$git_err"
+            exit 1
+          fi
           # git classes a file with a NUL byte (UTF-16 text included) as binary,
           # and gitleaks cannot match a token whose characters NUL bytes
           # interleave even when --text renders it, so the step refuses every
