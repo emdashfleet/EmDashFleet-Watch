@@ -183,7 +183,7 @@ describe("ci.yml", () => {
     // every other event, a push, scans every ref and the pushed commit.
     assert.match(
       text,
-      /^ {10}if \[ "\$GITHUB_EVENT_NAME" = "pull_request" \]; then\n {12}revs="\$\{BASE_SHA\}\.\.\$\{HEAD_SHA\}"\n(?: {12}#.*\n)* {12}git rev-list --quiet "\$revs"\n {10}else\n {12}revs="--all \$\{HEAD_SHA\}"\n {10}fi\n {10}log_opts="--text -m --full-history \$\{revs\}"$/m,
+      /^ {10}if \[ "\$GITHUB_EVENT_NAME" = "pull_request" \]; then\n {12}revs="\$\{BASE_SHA\}\.\.\$\{HEAD_SHA\}"\n(?: {12}#.*\n)* {12}git rev-list --quiet "\$revs"\n {10}else\n {12}revs="--all \$\{HEAD_SHA\}"\n {10}fi\n {10}log_opts="--text -m --full-history --no-renames \$\{revs\}"$/m,
     );
     assert.equal(text.match(/\brevs=/g).length, 2);
     // The probe: gitleaks 8.30.1 exits 0 when git fails or writes to stderr, so the step itself runs

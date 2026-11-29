@@ -77,7 +77,14 @@ jobs:
           else
             revs="--all ${HEAD_SHA}"
           fi
-          log_opts="--text -m --full-history ${revs}"
+          # --no-renames: with git's rename detection a file moved out of a path
+          # that gitleaks' default configuration exempts (vendor/github.com/,
+          # node_modules/, an .svg file) renders as a header with no added line
+          # when its content is unchanged, and with no added line for the lines
+          # it keeps otherwise, so the token that it holds would never be
+          # scanned under the path it moved to. Without detection a move is a
+          # deletion and a full addition (security audit of 2026-11-29, Watch).
+          log_opts="--text -m --full-history --no-renames ${revs}"
           # The same exit 0 hides an option or a revision that the runner's git
           # rejects, and a git that writes to stderr: gitleaks logs "stderr is
           # not empty" and reports "no leaks found" after 0 or 1 commits, and git

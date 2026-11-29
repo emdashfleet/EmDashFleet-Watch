@@ -102,6 +102,12 @@ function fixture() {
       git("commit", "-q", "-m", message);
       return git("rev-parse", "HEAD");
     },
+    /** Moves a tracked file, with `git mv`, and commits the move; `files` are written first (an edit after the move). */
+    move(message, from, to, files = {}) {
+      mkdirSync(join(repo, to, ".."), { recursive: true });
+      git("mv", from, to);
+      return this.commit(message, files);
+    },
     /**
      * Runs the script of the step under `bash -e`, the runner's default shell, in the repository.
      * A push selects the whole history up to `head`; a pull request, the range base..head.
@@ -255,6 +261,57 @@ describe("the gitleaks step of ci.yml", { skip: SKIP }, () => {
       const result = f.runStep();
       assert.equal(result.status, 0, result.output);
       assert.match(result.output, /no leaks found/);
+    });
+  });
+
+  // The default configuration that gitleaks extends exempts some paths from every rule
+  // (test/hygiene.test.mjs keeps the tracked files out of them). A file committed under such a path and
+  // moved to another one was rendered by git as a rename, a header with no added line when the content
+  // is unchanged and no added line for the unchanged lines otherwise, so gitleaks never saw the token
+  // under the path it is scanned at (security audit of 2026-11-29, Watch). The step now renders a move
+  // as a deletion and a full addition.
+  describe("a token moved out of a path that gitleaks exempts", () => {
+    const readme = { "README.md": "nothing to see\n" };
+    const secret = `token=${DUMMY_PAT}\n`;
+    const filler = Array.from({ length: 30 }, (_, index) => `padding line ${index}\n`).join("");
+
+    for (const [from, to] of [
+      ["vendor/github.com/acme/creds.txt", "notes.txt"],
+      ["node_modules/pkg/creds.txt", "docs/notes.txt"],
+      ["assets/creds.svg", "assets/creds.txt"],
+    ]) {
+      test(`fails the step when ${from} is renamed to ${to} with its content unchanged`, () => {
+        const f = fixture();
+        f.commit("readme", readme);
+        f.commit("add under the exempt path", { [from]: secret });
+        const before = f.runStep();
+        assert.equal(before.status, 0, `the path is not exempt, so the test proves nothing:\n${before.output}`);
+        f.move("move", from, to);
+        assertFinding(f.runStep(), to);
+      });
+    }
+
+    test("fails the step when most of the file is unchanged by the move and one line is added", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      f.commit("add under the exempt path", { "vendor/github.com/acme/creds.txt": `${filler}${secret}` });
+      f.move("move and append", "vendor/github.com/acme/creds.txt", "notes.txt", { "notes.txt": `${filler}${secret}appended line\n` });
+      assertFinding(f.runStep(), "notes.txt");
+    });
+
+    test("fails the step for the commits of a pull request that moves the file", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      const base = f.commit("add under the exempt path", { "vendor/github.com/acme/creds.txt": secret });
+      const head = f.move("move", "vendor/github.com/acme/creds.txt", "notes.txt");
+      assertFinding(f.runStep({ event: "pull_request", base, head }), "notes.txt");
+    });
+
+    test("control: the token committed straight at an ordinary path fails the step", () => {
+      const f = fixture();
+      f.commit("readme", readme);
+      f.commit("leak", { "notes.txt": secret });
+      assertFinding(f.runStep(), "notes.txt");
     });
   });
 
